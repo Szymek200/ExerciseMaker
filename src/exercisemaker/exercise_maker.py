@@ -1,26 +1,47 @@
 
 from exercisemaker.promp_builder import GenerationConfig, ExerciseSet
+from langchain_core.vectorstores import InMemoryVectorStore
+
 
 class ExerciseGenerationService:
 
-    def __init__(self, pdf_reader, prompt_builder, llm_client):
-        self.pdf_reader = pdf_reader
+    def __init__(
+        self,
+        material_retriever,
+        prompt_builder,
+        llm_client
+    ):
+
+        self.material_retriever = material_retriever
         self.prompt_builder = prompt_builder
         self.llm_client = llm_client
 
     def generate(
         self,
-        pdf_paths: list[str],
+        vector_store: InMemoryVectorStore,
         config: GenerationConfig
     ) -> ExerciseSet:
 
-     
-        materials = self.pdf_reader.read_many(pdf_paths)
-
-        prompt = self.prompt_builder.build(
-            materials, config
+        documents = self.material_retriever.retrieve(
+            vector_store=vector_store,
+            query=config.temat
         )
 
-        exercises = self.llm_client.generate(prompt)
+        if not documents:
+            raise ValueError("Nie znaleziono materiałów.")
 
+        materials = self.material_retriever.format_documents(
+            documents
+        )
+        print(f"Wyznaczenie potrzebnych materialow {len(materials)}")
+
+        prompt = self.prompt_builder.build(
+            materials,
+            config
+        )
+        
+        print("Stworzenie promptu")
+        
+        exercises = self.llm_client.generate(prompt)
+        print("Odpowiedz wygenerowana")
         return exercises

@@ -6,6 +6,7 @@ class GenerationConfig:
     liczba_zadan: int
     poziom: str
     rodzaj_zadan: str
+    temat: str
     wskazowki: str = ""
 
 @dataclass
@@ -35,6 +36,7 @@ Twoim zadaniem jest przygotowanie zestawu zadań
 na podstawie dostarczonych materiałów.
 
 WYMAGANIA:
+- Temat: {config.temat}
 - Liczba zadań: {config.liczba_zadan}
 - Poziom trudności: {config.poziom}
 - Rodzaj zadań: {config.rodzaj_zadan}

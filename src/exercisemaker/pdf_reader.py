@@ -1,105 +1,111 @@
-from pathlib import Path
-from dotenv import load_dotenv
+import json
 
-from langchain_community.document_loaders import (
-    PyPDFLoader,
-    TextLoader
-)
+from pathlib import Path
+
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_core.vectorstores import InMemoryVectorStore
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-load_dotenv()
+from exercisemaker.docling_all import DoclingConverter
 
 
 class PDFReader:
 
-    def __init__(self):
+    def __init__(self, converter=None, *, cache_only: bool = False):
+        self.cache_only = cache_only
 
-        self.splitter = RecursiveCharacterTextSplitter(
-            chunk_size=1000,
-            chunk_overlap=200,
-            add_start_index=True
+        #odczyt z pdf na Markdown - czytelny tekst
+        self.converter = (
+            converter
+            if converter is not None
+            else DoclingConverter()
         )
 
-        self.embeddings = GoogleGenerativeAIEmbeddings(
-            model="models/gemini-embedding-001"
+        self.splitter = RecursiveCharacterTextSplitter(
+            chunk_size=1500,
+            chunk_overlap=200,
+            add_start_index=True,
+            separators=["\n\n", "\n", " ", ""],
         )
 
     def read_pdf(self, path: str) -> list[Document]:
 
-        loader = PyPDFLoader(path)
+        #konwersja i podzial na poszczegolne strony w pliku
+        output = self.converter.convert(Path(path), cache_only=self.cache_only)
 
-        documents = loader.load()
+        #spis tresci do odczytanego pdf
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
 
-        #cleaning empty pages
-        documents = [
-            doc for doc in documents
-            if doc.page_content.strip()
-        ]
+        documents = []
+
+        for page in manifest["pages"]:
+
+            text = (output / page["markdown"]).read_text(encoding="utf-8").strip()
+
+            if not text:
+
+                text = (
+                    "[Strona bez tekstu rozpoznanego "
+                    "przez Docling]"
+                )
+
+            metadata = {
+                "source": str(Path(path).resolve()),
+                "page": int(page["page"]) - 1,
+                "format": "pdf",
+                "parser": "docling",
+            }
+
+            documents.append(Document(page_content=text, metadata=metadata)
+            )
 
         if not documents:
-            raise ValueError(
-                f"Nie znaleziono tekstu w pliku: {path}"
-            )
+
+            raise ValueError(f"Nie znaleziono treści w pliku: {path}")
 
         return documents
 
     def read_txt(self, path: str) -> list[Document]:
 
-        loader = TextLoader(
-            path,
-            encoding="utf-8-sig"
-        )
+        text = Path(path).read_text(encoding="utf-8-sig").strip()
 
-        documents = loader.load()
+        if not text:
 
-        if not documents or not documents[0].page_content.strip():
             raise ValueError(
                 f"Plik tekstowy jest pusty: {path}"
             )
 
-        return documents
+        return [
+            Document(
+                page_content=text,
+                metadata={
+                    "source": str(Path(path).resolve()),
+                    "format": "txt"
+                }
+            )
+        ]
 
     def read_chunks(self, paths: list[str]) -> list[Document]:
 
-        materials = []
+        chunks = []
 
         for path in paths:
 
             extension = Path(path).suffix.lower()
 
             if extension == ".pdf":
+
                 documents = self.read_pdf(path)
 
             elif extension == ".txt":
+
                 documents = self.read_txt(path)
 
             else:
+
                 raise ValueError(
                     f"Nieobsługiwany format: {extension}"
                 )
 
-            materials.extend(documents)
-
-        if not materials:
-            return []
-
-        chunks = self.splitter.split_documents(materials)
+            chunks.extend(self.splitter.split_documents(documents))
 
         return chunks
-
-
-    def read_many(self, paths: list[str]) -> InMemoryVectorStore:
-
-        chunks = self.read_chunks(paths)
-
-        vector_store = InMemoryVectorStore(
-            embedding=self.embeddings
-        )
-
-        if chunks:
-            vector_store.add_documents(chunks)
-
-        return vector_store

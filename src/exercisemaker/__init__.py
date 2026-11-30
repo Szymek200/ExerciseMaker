@@ -1,0 +1,1 @@
+from exercisemaker import settings

@@ -1,19 +1,50 @@
-# Python-generated files
+# Lokalne modele AI (Hugging Face, BGE-M3, Docling)
+/models/
+/.cache/
+
+# Artefakty generowane przez program
+/docling_results/*
+!/docling_results/.gitkeep
+/vector_store/*
+!/vector_store/.gitkeep
+/output/*
+!/output/.gitkeep
+
+# Prywatne materiały użytkownika
+/user_materials/*
+!/user_materials/.gitkeep
+
+# Podręczniki — dostarczane osobno, nie są pobierane przez uv
+/books/*
+!/books/.gitkeep
+
+# Środowisko Python i cache
+.venv/
+venv/
 __pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.uv-cache/
+*.egg-info/
+/build/
+/dist/
+.coverage
+htmlcov/
 
-# Virtual environments
-.venv
-
+# Sekrety i konfiguracja lokalna
 .env
+.env.*
+!.env.example
+!.env.template
 
-output/
-
-materials/
+# Pliki edytorów i systemu
+.idea/
 .vscode/
+.DS_Store
+Thumbs.db
+*.log
 
-__pycache__/
+/books/
+/books_big/

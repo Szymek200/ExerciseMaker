@@ -40,11 +40,16 @@ class GeminiClient:
         )
         self.model = model
 
-    def generate(self, prompt: str) -> ExerciseSet:
+    def generate(self, prompt: str, images: list[tuple[str, bytes]] | None = None) -> ExerciseSet:
+
+        contents = [types.Part.from_text(text=prompt)]
+        for label, data in images or []:
+            contents.append(types.Part.from_text(text=f"Obraz strony — źródło: {label}"))
+            contents.append(types.Part.from_bytes(data=data, mime_type="image/jpeg"))
 
         response = self.client.models.generate_content(
             model=self.model,
-            contents=prompt,
+            contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=self.EXERCISE_SCHEMA

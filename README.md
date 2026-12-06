@@ -46,7 +46,7 @@ Prompt + automatycznie renderowane obrazy wybranych stron PDF
 Gemini 2.5 Flash -> odpowiedź JSON
     |
     v
-ReportLab -> output/zadania.pdf
+ReportLab -> output/<data>_<temat>/zadania.pdf + klucz.pdf
 ```
 
 Indeks buduje się raz, a następnie aktualizuje po zmianie podręczników. Nie trzeba ponownie analizować wszystkich książek przed każdym generowaniem zadań.
@@ -241,30 +241,34 @@ Po utworzeniu indeksu i skonfigurowaniu klucza Gemini uruchom:
 uv run python -m exercisemaker.main
 ```
 
-Domyślnie program wygeneruje 5 zadań na temat „Funkcja trygonometryczna”, z odpowiedziami, wyjaśnieniami i źródłami. Przykład z własnym tematem:
+Domyślnie program wygeneruje 5 zadań (mieszanka pamięciowych i umiejętnościowych) na temat „Funkcja trygonometryczna”. Przykład z własnym tematem:
 
 ```bash
 uv run python -m exercisemaker.main --temat "Funkcja kwadratowa" --liczba-zadan 10
+uv run python -m exercisemaker.main --temat "Ciągi arytmetyczne" --typ umiejetnosciowe --poziom "liceum - zakres rozszerzony"
 ```
 
 Wszystkie własne materiały użytkownik umieszcza w `user_materials/` jako PDF lub TXT. Program sam je odczytuje, przetwarza i uwzględnia podczas wyszukiwania RAG. Nie trzeba przygotowywać osobnych obrazów ani podawać dodatkowej flagi.
-
-Wersja do rozdania uczniom:
-
-```bash
-uv run python -m exercisemaker.main --temat "Ciągi arytmetyczne" --liczba-zadan 5 --bez-odpowiedzi
-```
 
 | Argument | Znaczenie |
 | --- | --- |
 | `--temat` | Temat zadań; domyślnie `Funkcja trygonometryczna` |
 | `--liczba-zadan` | Dodatnia liczba zadań; domyślnie 5 |
-| `--bez-odpowiedzi` | Pomija odpowiedzi, wyjaśnienia i źródła w wynikowym PDF; nadal są generowane przez Gemini |
+| `--typ` | `pamieciowe` (definicje, wzory, własności), `umiejetnosciowe` (obliczenia, rozumowanie) lub `mieszane` (domyślnie) |
+| `--poziom` | Poziom trudności; domyślnie `liceum - zakres podstawowy` |
+| `--rodzaj` | Rodzaj zadań; domyślnie `zadania otwarte` |
+| `--wskazowki` | Dodatkowe instrukcje dla modelu |
+| `--bez-odpowiedzi` | Nie tworzy `klucz.pdf` |
+| `--output-dir` | Katalog na wyniki; domyślnie `output/` |
 | `--help` | Wyświetla dostępne argumenty |
 
-Poziom trudności (`liceum - zakres podstawowy`), typ (`zadania otwarte`) oraz dodatkowe wskazówki są obecnie zapisane na stałe w `main.py`, w obiekcie `GenerationConfig`. Nie są argumentami CLI.
+Każde uruchomienie tworzy nowy folder `output/<data>_<temat>/` (nic nie jest nadpisywane):
 
-Wynik zawsze trafia do `output/zadania.pdf`. Kolejne uruchomienie nadpisze ten plik — skopiuj lub zmień nazwę poprzedniego wyniku, jeśli chcesz go zachować.
+- `zadania.pdf` — arkusz dla ucznia: treści zadań i punktacja, bez odpowiedzi,
+- `klucz.pdf` — dla nauczyciela: odpowiedź, rozwiązanie krok po kroku, typ zadania i źródło,
+- `zestaw.json` — surowy wynik z konfiguracją (do ponownego wygenerowania PDF lub historii w aplikacji).
+
+Gemini musi zwrócić poprawny JSON z dokładnie żądaną liczbą zadań (wymusza to schemat odpowiedzi). Jeśli odpowiedź jest pusta, niepoprawna albo serwer zgłosi chwilowy błąd, program ponawia zapytanie (do 3 prób).
 
 Obrazy stron są dołączane automatycznie: program renderuje do 5 unikalnych stron PDF wybranych przez RAG (łącznie do 8 MiB), zarówno z `books/`, jak i `user_materials/`. TXT nie ma obrazów stron. Obrazy pomagają Gemini interpretować wykresy, wzory i rysunki, ale nie są wstawiane do wynikowego PDF. Zadania mają być samodzielne. W `main.py` konfiguracja używa `include_images=True`, a argument `--with-images` został przewidziany do usunięcia.
 
@@ -289,7 +293,7 @@ exercisemaker/                        # główny katalog projektu
 ├── vector_store/
 │   └── books_index_bge_m3.json         # trwała baza wiedzy
 ├── output/
-│   └── zadania.pdf                    # wynik generowania
+│   └── <data>_<temat>/               # zadania.pdf, klucz.pdf, zestaw.json
 └── src/
     └── exercisemaker/
         ├── __init__.py                # inicjalizacja konfiguracji
@@ -377,7 +381,7 @@ Tutaj użytkownik umieszcza wszystkie swoje dodatkowe materiały PDF/TXT, np. no
 
 ### `output/` i `models/`
 
-`output/` zawiera wygenerowany PDF z zadaniami. Powstaje automatycznie. `models/` to domyślny katalog pobranych wag i artefaktów AI; nie należy mylić go z cache wyników Doclinga.
+`output/` zawiera foldery z wygenerowanymi zestawami (arkusz, klucz, JSON). Powstaje automatycznie. `models/` to domyślny katalog pobranych wag i artefaktów AI; nie należy mylić go z cache wyników Doclinga.
 
 ## 8. Przydatne polecenia deweloperskie
 

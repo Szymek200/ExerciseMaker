@@ -57,6 +57,8 @@ def main():
     parser.add_argument("--wskazowki", default="Generuj nowe zadania, a nie kopie zadań z materiałów.",
                         help="Dodatkowe instrukcje dla modelu")
     parser.add_argument("--bez-odpowiedzi", action="store_true", help="Nie twórz pliku klucz.pdf")
+    parser.add_argument("--bez-weryfikacji", action="store_true",
+                        help="Nie sprawdzaj odpowiedzi w SymPy (i nie poprawiaj błędnych zadań)")
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR,
                         help="Katalog, w którym powstanie folder z wynikami (domyślnie output/)")
 
@@ -79,6 +81,7 @@ def main():
     from exercisemaker.material_retriever import MaterialRetriever
     from exercisemaker.pdf_reader import PDFReader
     from exercisemaker.promp_builder import PromptBuilder
+    from exercisemaker.verifier import Verifier
 
     # Konwersja dodatkowych materiałów przed załadowaniem BGE-M3.
     reader = PDFReader()
@@ -108,14 +111,16 @@ def main():
         print(f"Dodano {len(user_chunks)} fragmentów użytkownika (tylko na czas uruchomienia).")
 
 
-    service = ExerciseGenerationService(material_retriever=MaterialRetriever(k=15),
-                                       prompt_builder=PromptBuilder(), llm_client=GeminiClient())
-
     config = GenerationConfig(liczba_zadan=args.liczba_zadan, poziom=args.poziom,
                               temat=args.temat, typ_zadan=args.typ, rodzaj_zadan=args.rodzaj,
                               wskazowki=args.wskazowki, include_images=True)
 
-    result = service.generate(vector_store=vector_store, config=config)
+    with Verifier() as verifier:
+        service = ExerciseGenerationService(
+            material_retriever=MaterialRetriever(k=15), prompt_builder=PromptBuilder(),
+            llm_client=GeminiClient(), verifier=None if args.bez_weryfikacji else verifier,
+        )
+        result = service.generate(vector_store=vector_store, config=config)
 
     folder = save_results(result, config, args.output_dir, with_key=not args.bez_odpowiedzi)
     print(f"Zapisano w: {folder}")

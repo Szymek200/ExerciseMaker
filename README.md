@@ -43,7 +43,10 @@ Wyszukiwanie semantyczne (RAG / MMR)
 Prompt + automatycznie renderowane obrazy wybranych stron PDF
     |
     v
-Gemini 2.5 Flash -> odpowiedź JSON
+Gemini (domyślnie gemini-3.8-flash) -> odpowiedź JSON
+    |
+    v
+Weryfikacja wyników w SymPy -> poprawka błędnych zadań przez Gemini
     |
     v
 ReportLab -> output/<data>_<temat>/zadania.pdf + klucz.pdf
@@ -53,7 +56,7 @@ Indeks buduje się raz, a następnie aktualizuje po zmianie podręczników. Nie 
 
 ## 2. Wymagania i przygotowanie środowiska
 
-- Python **3.14** (zgodnie z `pyproject.toml` i `uv.lock`; starszy `reg.txt` nie jest aktualną konfiguracją).
+- Python **3.14** (zgodnie z `pyproject.toml` i `uv.lock`; `req.txt` to eksport z `uv.lock`).
 - [uv](https://docs.astral.sh/uv/getting-started/installation/) — menedżer środowisk i zależności Pythona.
 - Zalecany Linux oraz karta NVIDIA ze sterownikiem zgodnym z wersją CUDA używaną przez zainstalowany PyTorch/ONNX Runtime. Można próbować pracy na CPU, ale przetwarzanie dokumentów będzie wolniejsze i nadal wymaga zgodnych bibliotek.
 - Wolne miejsce na modele, biblioteki, cache Doclinga i indeks; pełne pobranie modeli może zajmować wiele GB.
@@ -113,6 +116,13 @@ GEMINI_API_KEY=TU_WSTAW_SWÓJ_KLUCZ
 EXERCISE_DOCLING_DEVICE=cuda
 EXERCISE_EMBEDDING_DEVICE=cuda
 EXERCISE_EMBEDDING_BATCH=8
+
+# Model Gemini (Google wycofuje stare modele — wtedy zmień tylko tę linię)
+GEMINI_MODEL=gemini-3.8-flash
+
+# Etapy Doclinga do pominięcia. Odczyt wykresów (granite-vision 4B) wymaga ~8 GB VRAM:
+# na GPU z 6 GB ustaw chart.
+EXERCISE_DOCLING_SKIP=chart
 ```
 
 Klucz API można utworzyć w [Google AI Studio](https://aistudio.google.com/apikey). Nie jest potrzebny do budowy indeksu. Nie dodawaj `.env` do Git. `GeminiClient` korzysta z automatycznego odczytu klucza przez SDK Google.
@@ -148,7 +158,7 @@ Modele używane lokalnie:
 | Docling: model opisu ilustracji (domyślny preset biblioteki) | Tekstowy opis obrazów |
 | Docling: Granite Vision / model ekstrakcji wykresów | Odczyt danych z obsługiwanych wykresów |
 | `BAAI/bge-m3` | Lokalne embeddingi fragmentów i zapytań |
-| `gemini-2.5-flash` | Generowanie ćwiczeń przez API Google; nie pobiera się go lokalnie |
+| `gemini-3.8-flash` (zmienna `GEMINI_MODEL`) | Generowanie ćwiczeń przez API Google; nie pobiera się go lokalnie |
 
 Dokładne warianty modeli Doclinga wynikają z domyślnych opcji zainstalowanej wersji biblioteki (`docling==2.153.0` w lockfile), a nie z jawnie zapisanych identyfikatorów repozytoriów w kodzie.
 
@@ -259,6 +269,7 @@ Wszystkie własne materiały użytkownik umieszcza w `user_materials/` jako PDF 
 | `--rodzaj` | Rodzaj zadań; domyślnie `zadania otwarte` |
 | `--wskazowki` | Dodatkowe instrukcje dla modelu |
 | `--bez-odpowiedzi` | Nie tworzy `klucz.pdf` |
+| `--bez-weryfikacji` | Nie sprawdza odpowiedzi w SymPy i nie poprawia błędnych zadań |
 | `--output-dir` | Katalog na wyniki; domyślnie `output/` |
 | `--help` | Wyświetla dostępne argumenty |
 
@@ -269,6 +280,25 @@ Każde uruchomienie tworzy nowy folder `output/<data>_<temat>/` (nic nie jest na
 - `zestaw.json` — surowy wynik z konfiguracją (do ponownego wygenerowania PDF lub historii w aplikacji).
 
 Gemini musi zwrócić poprawny JSON z dokładnie żądaną liczbą zadań (wymusza to schemat odpowiedzi). Jeśli odpowiedź jest pusta, niepoprawna albo serwer zgłosi chwilowy błąd, program ponawia zapytanie (do 3 prób).
+
+### Weryfikacja odpowiedzi w SymPy
+
+Do każdego zadania z obliczeniami Gemini dołącza sprawdzenia (`checks`) zapisane w składni SymPy:
+
+| Rodzaj | Co sprawdza | Przykład |
+| --- | --- | --- |
+| `rownanie` | Czy podane rozwiązania to wszystkie rozwiązania rzeczywiste równania | `x**2 + x - 6 = 0`, oczekiwane `2`, `-3` |
+| `wartosc` | Czy wyrażenie ma podaną wartość (także: czy odpowiedź spełnia warunek z treści) | `-2*3**2 + 12*3 + 14` = `32` |
+| `tozsamosc` | Czy dwie postacie wyrażenia są równoważne | `x**2 - 4*x - 5` ≡ `(x + 1)*(x - 5)` |
+
+Program przelicza je niezależnie od modelu (`verifier.py`). Zadania z niezgodnością wracają do Gemini z opisem błędu, np. „SymPy: rozwiązania to {-3, 2}, a w kluczu {3}” (maks. 2 rundy poprawek; poprawne zadania nie są wysyłane ponownie). W `klucz.pdf` każde zadanie dostaje oznaczenie:
+
+- **✓ Wynik sprawdzony automatycznie (SymPy)**,
+- **⚠ Weryfikacja wykazała niezgodność – sprawdź ręcznie** (błąd pozostał po poprawkach),
+- **? Nie udało się sprawdzić automatycznie** (np. nieskończenie wiele rozwiązań, niepoprawne wyrażenie),
+- brak oznaczenia — zadania bez obliczeń (definicje, dowody, prawda/fałsz).
+
+Ograniczenie: SymPy sprawdza obliczenia, a nie to, czy model poprawnie przepisał treść zadania na wyrażenie. Wyrażenia od modelu są traktowane jako niezaufane: dozwolone są tylko określone znaki i nazwy funkcji, a obliczenia działają w osobnym procesie z limitem 5 s.
 
 Obrazy stron są dołączane automatycznie: program renderuje do 5 unikalnych stron PDF wybranych przez RAG (łącznie do 8 MiB), zarówno z `books/`, jak i `user_materials/`. TXT nie ma obrazów stron. Obrazy pomagają Gemini interpretować wykresy, wzory i rysunki, ale nie są wstawiane do wynikowego PDF. Zadania mają być samodzielne. W `main.py` konfiguracja używa `include_images=True`, a argument `--with-images` został przewidziany do usunięcia.
 
@@ -308,6 +338,7 @@ exercisemaker/                        # główny katalog projektu
         ├── exercise_maker.py
         ├── gemini_client.py
         ├── pdf_writer.py
+        ├── verifier.py
         ├── inspect_index.py
         └── settings.py
 ```
@@ -326,14 +357,15 @@ Drzewo odtworzono na podstawie importów i ścieżek w przekazanym kodzie. Katal
 | `embeddings.py` | Ładuje lokalny model BGE-M3 przez `HuggingFaceEmbeddings`, wybiera urządzenie i wielkość partii. Normalizuje embeddingi. |
 | `material_retriever.py` | Wyszukuje pasujące fragmenty z indeksu metodą MMR (równowaga między trafnością i różnorodnością), formatuje tekst ze źródłami, automatycznie renderuje wybrane oryginalne strony PDF za pomocą PyMuPDF. |
 | `promp_builder.py` | Definiuje `GenerationConfig`, `Exercise`, `ExerciseSet` oraz `PromptBuilder`. Buduje instrukcję dla Gemini zawierającą temat, liczbę zadań, poziom, wymagania i materiały. |
-| `exercise_maker.py` | Koordynuje generowanie: wyszukiwanie kontekstu, automatyczne obrazy stron PDF, budowa promptu, wywołanie LLM. Sprawdza, czy model zwrócił żądaną liczbę zadań. |
-| `gemini_client.py` | Komunikuje się z Gemini przez Google Gen AI SDK. Wymusza odpowiedź zgodną ze schematem JSON i zamienia ją na obiekty `ExerciseSet` i `Exercise`. Domyślny model to `gemini-2.5-flash`. |
-| `pdf_writer.py` | Tworzy PDF A4 przy użyciu ReportLab i czcionki DejaVu. Zapisuje pytania, opcjonalnie odpowiedzi, wyjaśnienia i źródła. |
+| `exercise_maker.py` | Koordynuje generowanie: wyszukiwanie kontekstu, automatyczne obrazy stron PDF, budowa promptu, wywołanie LLM. Sprawdza liczbę zadań, ponawia zapytania, uruchamia weryfikację SymPy i poprawki błędnych zadań. |
+| `gemini_client.py` | Komunikuje się z Gemini przez Google Gen AI SDK. Wymusza odpowiedź zgodną ze schematem JSON i zamienia ją na obiekty `ExerciseSet` i `Exercise`. Model ustawia zmienna `GEMINI_MODEL` (domyślnie `gemini-3.8-flash`). |
+| `pdf_writer.py` | Tworzy PDF A4 przy użyciu ReportLab i czcionki DejaVu. Tworzy `zadania.pdf` (dla ucznia) oraz `klucz.pdf` (odpowiedzi, rozwiązania krok po kroku, status weryfikacji, źródła). |
+| `verifier.py` | Bezpiecznie parsuje wyrażenia od modelu i sprawdza wyniki w SymPy (równania, wartości, tożsamości) w osobnym procesie z limitem czasu. |
 | `inspect_index.py` | Proste narzędzie diagnostyczne do wyszukiwania fraz w tekstach zapisanych w JSON indeksu; nie wykonuje wyszukiwania semantycznego i nie ładuje modelu. |
 | `settings.py` | Definiuje ścieżki do katalogów projektu, indeksu i lokalnych modeli. `get_material_paths()` rekurencyjnie znajduje pliki PDF/TXT. |
 | `__init__.py` | Inicjalizuje konfigurację ścieżek przed importami bibliotek AI; pozostała zawartość nie była dostępna do analizy. |
 
-Pliki konfiguracyjne: `pyproject.toml` opisuje projekt, wymagania i system budowania; `uv.lock` utrwala rozwiązane wersje zależności; `req.txt` jest eksportem tych zależności do formatu requirements. Starszy `reg.txt` można zastąpić nowym `req.txt`.
+Pliki konfiguracyjne: `pyproject.toml` opisuje projekt, wymagania i system budowania; `uv.lock` utrwala rozwiązane wersje zależności; `req.txt` jest eksportem tych zależności do formatu requirements.
 
 ## 7. Co przechowują katalogi danych?
 
@@ -385,6 +417,12 @@ Tutaj użytkownik umieszcza wszystkie swoje dodatkowe materiały PDF/TXT, np. no
 
 ## 8. Przydatne polecenia deweloperskie
 
+Testy (nie wymagają GPU, modeli ani klucza Gemini):
+
+```bash
+uv run pytest
+```
+
 Sprawdzenie, czy konkretna fraza znajduje się w zapisanym indeksie:
 
 ```bash
@@ -430,7 +468,7 @@ Podmień ścieżkę na istniejący PDF. W przypadku samodzielnego uruchomienia `
 | Brak modelu Docling/OCR | Sprawdź `DOCLING_ARTIFACTS_PATH`, kompletność pobrania i model języka polskiego; wykonaj test na skanie i dokumencie z wykresami. |
 | `CUDA niedostępna` / brak bibliotek CUDA | Sprawdź sterownik i wersje PyTorch/ONNX. Ustaw urządzenia na CPU, jeśli środowisko to obsługuje. |
 | Brak pamięci GPU (OOM) | Zmniejsz `EXERCISE_EMBEDDING_BATCH`, przenieś kosztowny etap Doclinga na CPU, nie uruchamiaj konwersji równolegle. |
-| Błąd klucza Gemini, limit API lub model niedostępny | Sprawdź klucz, dostęp do sieci, limity i dostępność `gemini-2.5-flash` dla projektu Google. W razie wycofania modelu zmień konfigurację klienta. |
+| Błąd klucza Gemini, limit API lub model niedostępny | Sprawdź klucz, dostęp do sieci, limity i dostępność modelu z `GEMINI_MODEL`. Błąd 404 „no longer available” oznacza wycofany model — wpisz nowszy w `.env`. |
 | Gemini zwrócił inną liczbę zadań | Serwis celowo zgłasza błąd; ponów próbę lub zmniejsz liczbę zadań. |
 | PDF nie zapisuje się z powodu fontu | Zainstaluj DejaVu Sans lub ustaw `EXERCISE_FONT` na istniejący plik TTF. |
 

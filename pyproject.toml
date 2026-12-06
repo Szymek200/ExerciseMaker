@@ -24,6 +24,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "reportlab>=5.1.0",
     "sentence-transformers>=6.3.0",
+    "sympy>=1.14",
 ]
 
 [project.scripts]
@@ -36,3 +37,8 @@ build-backend = "uv_build"
 [tool.uv]
 exclude-dependencies = ["onnxruntime"]
 offline = true
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

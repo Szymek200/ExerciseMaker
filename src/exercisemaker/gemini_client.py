@@ -6,7 +6,8 @@ import re
 from google import genai
 from google.genai import errors, types
 
-from exercisemaker.promp_builder import EXERCISE_TYPES, Exercise, ExerciseSet
+from exercisemaker.promp_builder import EXERCISE_TYPES, Check, Exercise, ExerciseSet
+from exercisemaker.verifier import CHECK_KINDS
 
 
 DEFAULT_MODEL = "gemini-3.8-flash"
@@ -21,7 +22,20 @@ class GeminiResponseError(RuntimeError):
 
 def exercise_schema(count: int) -> types.Schema:
     string = types.Schema(type=types.Type.STRING)
-    fields = ["exercise_type", "question", "points", "answer", "solution_steps", "source"]
+    fields = ["exercise_type", "question", "points", "answer", "solution_steps", "source", "checks"]
+    check_fields = ["kind", "expression", "variable", "expected"]
+
+    check = types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "kind": types.Schema(type=types.Type.STRING, enum=list(CHECK_KINDS)),
+            "expression": string,
+            "variable": string,
+            "expected": types.Schema(type=types.Type.ARRAY, items=string, min_items=1),
+        },
+        required=check_fields,
+        property_ordering=check_fields,
+    )
 
     exercise = types.Schema(
         type=types.Type.OBJECT,
@@ -32,6 +46,7 @@ def exercise_schema(count: int) -> types.Schema:
             "answer": string,
             "solution_steps": types.Schema(type=types.Type.ARRAY, items=string, min_items=1),
             "source": string,
+            "checks": types.Schema(type=types.Type.ARRAY, items=check),
         },
         required=fields,
         property_ordering=fields,
@@ -67,8 +82,17 @@ def parse_exercises(text: str) -> ExerciseSet:
                 answer=str(item["answer"]).strip(),
                 solution_steps=steps,
                 source=str(item["source"]).strip(),
+                checks=[
+                    Check(
+                        kind=str(check["kind"]),
+                        expression=str(check["expression"]),
+                        variable=str(check.get("variable", "")),
+                        expected=[str(value) for value in check["expected"]],
+                    )
+                    for check in item.get("checks", [])
+                ],
             ))
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise GeminiResponseError(f"Niepoprawny JSON od Gemini: {exc}") from exc
 
     return ExerciseSet(exercises=exercises)

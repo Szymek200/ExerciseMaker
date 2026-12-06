@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass, field
 
 
 # Klucz -> opis dla modelu. Klucze trafiają też do schematu JSON (enum).
@@ -28,6 +29,15 @@ class GenerationConfig:
 
 
 @dataclass
+class Check:
+    """Jedno sprawdzenie dla SymPy (patrz verifier.py)."""
+    kind: str            # rownanie | wartosc | tozsamosc
+    expression: str
+    variable: str
+    expected: list[str]
+
+
+@dataclass
 class Exercise:
     exercise_type: str
     question: str
@@ -35,6 +45,9 @@ class Exercise:
     answer: str
     solution_steps: list[str]
     source: str
+    checks: list[Check] = field(default_factory=list)
+    verification: str = "nie_sprawdzano"
+    verification_note: str = ""
 
 
 @dataclass
@@ -46,7 +59,61 @@ class ExerciseSet:
         return sum(exercise.points for exercise in self.exercises)
 
 
+CHECKS_INSTRUCTIONS = """WERYFIKACJA W SYMPY (pole checks):
+Program niezależnie przeliczy wyniki. Dla każdego wyniku liczbowego lub algebraicznego
+dodaj sprawdzenie zbudowane z danych z TREŚCI zadania, a nie przepisane z rozwiązania.
+Rodzaje (pole kind):
+- "rownanie": expression to równanie z JEDNĄ niewiadomą, variable to ta niewiadoma,
+  expected to WSZYSTKIE rozwiązania rzeczywiste.
+  Np. {"kind": "rownanie", "expression": "x**2 + x - 6 = 0", "variable": "x", "expected": ["2", "-3"]}
+  Np. parametr: {"kind": "rownanie", "expression": "(-6)**2 - 4*1*k = 0", "variable": "k", "expected": ["9"]}
+- "wartosc": expression bez niewiadomych, którego wartość jest wynikiem; variable = "".
+  Np. {"kind": "wartosc", "expression": "-2*3**2 + 12*3 + 14", "variable": "", "expected": ["32"]}
+  Tak sprawdzaj też, czy odpowiedź spełnia warunek z treści, np. czy znaleziona funkcja
+  f(x) = -3/4*(x + 1)*(x - 5) przechodzi przez P = (1, 6):
+  {"kind": "wartosc", "expression": "-3/4*(1 + 1)*(1 - 5)", "variable": "", "expected": ["6"]}
+- "tozsamosc": dwie równoważne postacie wyrażenia; variable = "".
+  Np. {"kind": "tozsamosc", "expression": "x**2 - 4*x - 5", "variable": "", "expected": ["(x + 1)*(x - 5)"]}
+Składnia w checks (inna niż w treści zadania!): Python/SymPy – mnożenie *, potęga **,
+sqrt(...), pi, ułamki 3/4, kropka dziesiętna, zmienne jednoliterowe (x, a, k) lub z cyfrą (x1).
+Bez znaków ², ·, √, −.
+Dla dowodów, pytań teoretycznych i prawda/fałsz zostaw pustą listę checks."""
+
+
 class PromptBuilder:
+
+    def build_repair(self, config: GenerationConfig, failed: list[Exercise]) -> str:
+        """Prompt poprawiający zadania, w których SymPy wykrył niezgodność."""
+        items = []
+        for exercise in failed:
+            data = asdict(exercise)
+            note = data.pop("verification_note")
+            data.pop("verification")
+            data["blad_weryfikacji"] = note
+            items.append(data)
+        listing = json.dumps(items, ensure_ascii=False, indent=2)
+
+        return f"""
+Jesteś doświadczonym nauczycielem matematyki. Automatyczna weryfikacja w SymPy wykryła
+niezgodność w {len(failed)} zadaniach z zestawu na temat "{config.temat}" ({config.poziom}).
+Opis każdej niezgodności jest w polu blad_weryfikacji.
+
+Dla każdego zadania:
+1. Przelicz samodzielnie zadanie od początku, na podstawie jego treści.
+2. Jeśli błędna była odpowiedź lub rozwiązanie – popraw answer i solution_steps.
+3. Jeśli błędne było tylko wyrażenie w checks (źle przepisane z treści) – popraw tylko checks.
+4. Możesz poprawić treść zadania, jeśli była sprzeczna lub nierozwiązywalna, ale zachowaj temat,
+   typ zadania, punktację i źródło.
+
+Zwróć dokładnie {len(failed)} poprawionych zadań w tej samej kolejności, w tym samym formacie
+(bez pola blad_weryfikacji). Nie numeruj kroków rozwiązania.
+W treści, odpowiedzi i rozwiązaniu używaj notacji Unicode (x², √2, π), bez LaTeX i Markdown.
+
+{CHECKS_INSTRUCTIONS}
+
+ZADANIA DO POPRAWY:
+{listing}
+"""
 
     @staticmethod
     def _type_requirements(config: GenerationConfig) -> str:
@@ -96,6 +163,9 @@ POLA KAŻDEGO ZADANIA:
   Nie numeruj kroków (bez "Krok 1:") – numerację doda program.
   Ostatni krok podaje odpowiedź zgodną z polem answer.
 - source: dokładne oznaczenie źródła z materiałów (dokument i strona, jeśli istnieje).
+- checks: sprawdzenia, które program wykona w SymPy (opis niżej).
+
+{CHECKS_INSTRUCTIONS}
 
 ZASADY:
 1. Korzystaj wyłącznie z przekazanej wiedzy.

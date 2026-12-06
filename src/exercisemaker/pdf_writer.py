@@ -1,4 +1,5 @@
 from exercisemaker.promp_builder import TYPE_LABELS, ExerciseSet
+from exercisemaker.verifier import OK, UNVERIFIED, WRONG
 from pathlib import Path
 import os
 from xml.sax.saxutils import escape
@@ -114,6 +115,19 @@ class PDFWriter:
             blocks,
         )
 
+    @staticmethod
+    def _verification_badge(exercise) -> str:
+        """Oznaczenie wyniku weryfikacji SymPy (puste, gdy nie sprawdzano lub nie dotyczy)."""
+        note = paragraph_text(exercise.verification_note)
+        if exercise.verification == OK:
+            return '<font color="#1a7f37">✓ Wynik sprawdzony automatycznie (SymPy)</font>'
+        if exercise.verification == WRONG:
+            return (f'<font color="#b42318"><b>⚠ Weryfikacja wykazała niezgodność – sprawdź ręcznie.</b> '
+                    f'{note}</font>')
+        if exercise.verification == UNVERIFIED:
+            return f'<font color="#b54708">? Nie udało się sprawdzić automatycznie: {note}</font>'
+        return ""
+
     def save_answer_key(self, exercise_set: ExerciseSet, output_path: Path, topic: str) -> None:
         """Klucz dla nauczyciela: odpowiedzi, rozwiązania krok po kroku i źródła."""
         blocks = []
@@ -127,16 +141,21 @@ class PDFWriter:
                 Paragraph(paragraph_text(exercise.question), self.styles["body"]),
                 Spacer(1, 4),
                 Paragraph(f"<b>Odpowiedź:</b> {paragraph_text(exercise.answer)}", self.styles["body"]),
-                Paragraph("<b>Rozwiązanie:</b>", self.styles["body"]),
             ]
+            badge = self._verification_badge(exercise)
+            if badge:
+                block.append(Paragraph(badge, self.styles["source"]))
+            block.append(Paragraph("<b>Rozwiązanie:</b>", self.styles["body"]))
             for number, step in enumerate(exercise.solution_steps, start=1):
                 block.append(Paragraph(f"{number}. {paragraph_text(step)}", self.styles["step"]))
             if exercise.source:
                 block.append(Paragraph(f"Źródło: {paragraph_text(exercise.source)}", self.styles["source"]))
             blocks.append(block)
-        self._build(
-            output_path,
-            f"Klucz odpowiedzi i rozwiązania: {topic}",
-            f"Liczba zadań: {len(exercise_set.exercises)} · Łącznie: {exercise_set.total_points} pkt",
-            blocks,
-        )
+        subtitle = f"Liczba zadań: {len(exercise_set.exercises)} · Łącznie: {exercise_set.total_points} pkt"
+        verified = sum(exercise.verification == OK for exercise in exercise_set.exercises)
+        flagged = sum(exercise.verification == WRONG for exercise in exercise_set.exercises)
+        if verified or flagged:
+            subtitle += f" · Sprawdzone w SymPy: {verified}"
+            if flagged:
+                subtitle += f" · Do ręcznej kontroli: {flagged}"
+        self._build(output_path, f"Klucz odpowiedzi i rozwiązania: {topic}", subtitle, blocks)

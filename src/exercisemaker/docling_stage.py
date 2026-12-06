@@ -2,6 +2,7 @@
 import argparse
 import logging
 import os
+import time
 from pathlib import Path
 
 from exercisemaker.docling_all import prepare_cuda
@@ -105,6 +106,12 @@ def enrich_document(pdf, doc, stage, opts):
     from docling.datamodel.document import InputDocument
     from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
 
+    # Etapy wyłączone przez użytkownika, np. EXERCISE_DOCLING_SKIP=chart przy GPU < 8 GB.
+    skipped = {s.strip() for s in os.environ.get("EXERCISE_DOCLING_SKIP", "").split(",") if s.strip()}
+    if stage in skipped:
+        logger.warning("Etap %s wyłączony przez EXERCISE_DOCLING_SKIP; pomijam model", stage)
+        return doc
+
     # Nie ładujemy kosztownych modeli, jeśli dokument nie zawiera ich elementów.
     if stage == "formula":
         if not any(item.label == DocItemLabel.FORMULA for item, _ in doc.iterate_items()):
@@ -139,10 +146,12 @@ def enrich_document(pdf, doc, stage, opts):
     if backend is None:
         raise RuntimeError(f"Nie można otworzyć PDF: {pdf}")
     try:
+        items = [item for item, _ in doc.iterate_items() if model.is_processable(doc=doc, element=item)]
+        total = len(items)
+        logger.info("Etap %s: %d elementów do przetworzenia", stage, total)
+        start = time.perf_counter()
         count = 0
-        for item, _ in doc.iterate_items():
-            if not model.is_processable(doc=doc, element=item):
-                continue
+        for item in items:
             image = item.get_image(doc) if isinstance(item, PictureItem) else None
             if image is None:
                 if not isinstance(item, DocItem) or not item.prov:
@@ -161,6 +170,11 @@ def enrich_document(pdf, doc, stage, opts):
             for _ in model(doc=doc, element_batch=[element]):
                 pass
             count += 1
+            if count % 10 == 0 or count == total:
+                elapsed = time.perf_counter() - start
+                remaining = elapsed / count * (total - count)
+                logger.info("Etap %s: %d/%d (%.0f%%), zostało ok. %d min",
+                            stage, count, total, 100 * count / total, round(remaining / 60))
         logger.info("Etap %s: przetworzono %d elementów", stage, count)
     finally:
         backend.unload()

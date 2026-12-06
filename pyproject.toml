@@ -1,7 +1,7 @@
 [project]
 name = "exercisemaker"
 version = "0.1.0"
-description = "Add your description here"
+description = "Generator zestawów ćwiczeń z podręczników (RAG + Gemini) z eksportem do PDF"
 readme = "README.md"
 authors = [
     { name = "Szymek200", email = "sm312359@student.polsl.pl" }
@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.scripts]
-exercisemaker = "exercisemaker:main"
+exercisemaker = "exercisemaker.main:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

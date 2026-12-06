@@ -48,3 +48,7 @@ Thumbs.db
 
 /books/
 /books_big/
+
+# Tokeny (nigdy do repo; HF_TOKEN trzymaj w .env)
+hugging_face_token.txt
+*token*.txt

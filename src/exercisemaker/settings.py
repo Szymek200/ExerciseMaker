@@ -31,12 +31,34 @@ USER_MATERIALS_DIR = BASE_DIR / "user_materials"
 OUTPUT_DIR = BASE_DIR / "output"
 
 
+LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/"
+
+
+def is_lfs_pointer(path: Path) -> bool:
+    """Plik z repo pobrany bez `git lfs pull` to kilkusetbajtowy wskaźnik, nie dane."""
+    try:
+        with path.open("rb") as file:
+            return file.read(len(LFS_POINTER_PREFIX)) == LFS_POINTER_PREFIX
+    except OSError:
+        return False
+
+
+def ensure_not_lfs_pointer(path: Path) -> None:
+    if is_lfs_pointer(path):
+        raise RuntimeError(
+            f"{path} to wskaźnik Git LFS, a nie właściwy plik.\n"
+            "Zainstaluj git-lfs i pobierz dane: git lfs install && git lfs pull"
+        )
+
+
 def get_material_paths(folder: Path) -> list[str]:
-    """Lista ze sciezkami do plikow pdf i txt w folderze
-        Nie wchodzi glebiej"""
-    return [
-        str(file)
+    """Lista ścieżek do plików PDF i TXT w folderze (rekurencyjnie, z podkatalogami)."""
+    paths = [
+        file
         for file in sorted(folder.rglob("*"))
         if file.is_file()
         and file.suffix.lower() in {".pdf", ".txt"}
     ]
+    for path in paths:
+        ensure_not_lfs_pointer(path)
+    return [str(path) for path in paths]

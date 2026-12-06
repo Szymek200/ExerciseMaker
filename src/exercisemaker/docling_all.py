@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from docling_core.types.doc import DoclingDocument
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-DEFAULT_PDF = Path(__file__).resolve().parent / "test_wykresy_matematyka_liceum.pdf"
 OUTPUT_DIR = BASE_DIR / "docling_results"
 CACHE_VERSION = 2
 EXPORT_VERSION = 2
@@ -273,10 +272,12 @@ def convert_pdf(pdf_path: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("pdf", nargs="?", type=Path, default=DEFAULT_PDF)
+    parser.add_argument("pdf", type=Path, help="Ścieżka do pliku PDF")
     parser.add_argument("--force", action="store_true", help="Pomiń cache konwersji.")
     args = parser.parse_args()
     prepare_cuda()
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / ".env")
     logging.basicConfig(level=logging.INFO)
     print(DoclingConverter().convert(args.pdf, force=args.force))
 

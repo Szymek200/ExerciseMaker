@@ -48,6 +48,7 @@ class Exercise:
     checks: list[Check] = field(default_factory=list)
     verification: str = "nie_sprawdzano"
     verification_note: str = ""
+    topic_id: str = ""
 
 
 @dataclass
@@ -103,7 +104,7 @@ Dla każdego zadania:
 2. Jeśli błędna była odpowiedź lub rozwiązanie – popraw answer i solution_steps.
 3. Jeśli błędne było tylko wyrażenie w checks (źle przepisane z treści) – popraw tylko checks.
 4. Możesz poprawić treść zadania, jeśli była sprzeczna lub nierozwiązywalna, ale zachowaj temat,
-   typ zadania, punktację i źródło.
+   typ zadania, punktację, źródło i topic_id.
 
 Zwróć dokładnie {len(failed)} poprawionych zadań w tej samej kolejności, w tym samym formacie
 (bez pola blad_weryfikacji). Nie numeruj kroków rozwiązania.
@@ -133,8 +134,15 @@ ZADANIA DO POPRAWY:
     def build(
         self,
         materials: str,
-        config: GenerationConfig
+        config: GenerationConfig,
+        plan: list | None = None,
     ) -> str:
+        plan_text = ""
+        if plan:
+            plan_text = ("PLAN ZESTAWU (obowiązkowy):\n"
+                         + "\n".join(f"- {p.topic_id}: {p.query} — dokładnie {p.exercise_count} zadań" for p in plan)
+                         + "\nW każdym zadaniu podaj topic_id z planu. Zachowaj dokładne liczebności. "
+                           "Etykiety wyszukiwania przy materiałach są wskazówką, nie gwarancją trafności.")
 
         return f"""
 Jesteś doświadczonym nauczycielem tworzącym ćwiczenia edukacyjne.
@@ -152,7 +160,10 @@ WYMAGANIA:
 TYPY ZADAŃ (pole exercise_type):
 {self._type_requirements(config)}
 
+{plan_text}
+
 POLA KAŻDEGO ZADANIA:
+- topic_id: identyfikator zagadnienia z planu, jeśli przekazano plan; w przeciwnym razie pusty tekst.
 - question: pełna treść zadania dla ucznia.
 - points: liczba punktów od 1 do 6, adekwatna do liczby kroków rozwiązania
   (jak w arkuszach maturalnych: proste zadanie 1–2 pkt, wieloetapowe 3–6 pkt).

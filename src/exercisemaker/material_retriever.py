@@ -55,6 +55,40 @@ class MaterialRetriever:
         )
 
 
+    def retrieve_multiple(self, vector_store, queries: list[str], per_query: int = 5):
+        """Round robin: maksymalnie k unikalnych fragmentów i etykiety zapytań."""
+        rankings = []
+        labels = {}
+        def key(doc):
+            return (doc.metadata.get("source"), doc.metadata.get("page"), doc.page_content)
+        for query in queries:
+            retriever = vector_store.as_retriever(search_type="mmr", search_kwargs={
+                "k": per_query, "fetch_k": max(40, per_query), "lambda_mult": 0.5,
+            })
+            docs = retriever.invoke(query)
+            rankings.append(docs)
+            logger.info("RAG: %s — %d fragmentów", query, len(docs))
+            for doc in docs:
+                labels.setdefault(key(doc), [])
+                if query not in labels[key(doc)]:
+                    labels[key(doc)].append(query)
+        selected, seen = [], set()
+        for rank in range(max(map(len, rankings), default=0)):
+            for docs in rankings:
+                if rank >= len(docs):
+                    continue
+                doc = docs[rank]
+                identity = key(doc)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                selected.append(Document(page_content=doc.page_content, metadata={
+                    **doc.metadata, "retrieval_queries": labels[identity],
+                }))
+                if len(selected) >= self.k:
+                    return selected
+        return selected
+
     @staticmethod
     def source_label(doc: Document) -> str:
         source = Path(doc.metadata.get("source", "Nieznane"))
@@ -70,7 +104,12 @@ class MaterialRetriever:
         return label
 
     def format_documents(self, documents: list[Document]) -> str:
-        return "\n\n".join(f"[Źródło: {self.source_label(doc)}]\n{doc.page_content}" for doc in documents)
+        blocks = []
+        for doc in documents:
+            queries = doc.metadata.get("retrieval_queries", [])
+            label = "\n[Zapytania RAG: " + "; ".join(queries) + "]" if queries else ""
+            blocks.append(f"[Źródło: {self.source_label(doc)}]{label}\n{doc.page_content}")
+        return "\n\n".join(blocks)
 
     def collect_images(self, documents: list[Document], max_images: int = 5,
                        max_bytes: int = 8 * 1024 * 1024) -> list[tuple[str, bytes]]:

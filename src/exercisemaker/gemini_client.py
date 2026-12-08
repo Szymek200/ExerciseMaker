@@ -9,8 +9,12 @@ from google.genai import errors, types
 from exercisemaker.promp_builder import EXERCISE_TYPES, Check, Exercise, ExerciseSet
 from exercisemaker.verifier import CHECK_KINDS
 
+import logging
 
-DEFAULT_MODEL = "gemini-3.8-flash"
+logger = logging.getLogger(__name__)
+
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"#'gemini-4-hydrogen'#"gemini-3.8-flash"
 
 # Model sam numeruje kroki ("Krok 2: ..."), a PDF numeruje je ponownie.
 STEP_PREFIX = re.compile(r"^\s*krok\s*\d+\s*[.:)\-–]\s*", re.IGNORECASE)
@@ -47,6 +51,7 @@ def exercise_schema(count: int) -> types.Schema:
             "solution_steps": types.Schema(type=types.Type.ARRAY, items=string, min_items=1),
             "source": string,
             "checks": types.Schema(type=types.Type.ARRAY, items=check),
+            "topic_id": string,
         },
         required=fields,
         property_ordering=fields,
@@ -82,6 +87,7 @@ def parse_exercises(text: str) -> ExerciseSet:
                 answer=str(item["answer"]).strip(),
                 solution_steps=steps,
                 source=str(item["source"]).strip(),
+                topic_id=str(item.get("topic_id", "")).strip(),
                 checks=[
                     Check(
                         kind=str(check["kind"]),
@@ -107,6 +113,40 @@ class GeminiClient:
         # Google regularnie wycofuje stare modele — nazwę zmieniamy w .env, nie w kodzie.
         self.model = model or os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)
         print(f"Model Gemini: {self.model}")
+        self.plan_response: str | None = None
+
+    def generate_plan(self, prompt: str, max_topics: int) -> dict:
+        schema = types.Schema(
+            type=types.Type.OBJECT,
+            properties={"topics": types.Schema(
+                type=types.Type.ARRAY, min_items=1, max_items=max_topics,
+                items=types.Schema(type=types.Type.OBJECT, properties={
+                    "query": types.Schema(type=types.Type.STRING),
+                    "exercise_count": types.Schema(type=types.Type.INTEGER, minimum=1),
+                }, required=["query", "exercise_count"]),
+            )}, required=["topics"],
+        )
+        try:
+            response = self.client.models.generate_content(
+                model=self.model, contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json", response_schema=schema),
+            )
+
+            plan = json.loads(response.text or "")
+
+            self.plan_response = response.text
+
+            logger.info(
+                "Surowa odpowiedź Gemini (Query Expansion):\n%s",
+                response.text
+            )
+
+            return plan
+        except errors.ServerError as exc:
+            raise GeminiResponseError(f"Błąd serwera Gemini: {exc}") from exc
+        except (ValueError, TypeError) as exc:
+            raise GeminiResponseError("Niepoprawny JSON planu Gemini") from exc
 
     def generate(
         self,

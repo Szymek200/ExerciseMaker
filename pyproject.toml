@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "Szymek200", email = "sm312359@student.polsl.pl" }
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.14,<3.15"
 
 dependencies = [
     "docling>=2.153.0",
@@ -25,6 +25,8 @@ dependencies = [
     "reportlab>=5.1.0",
     "sentence-transformers>=6.3.0",
     "sympy>=1.14",
+    "torch==2.15.0",
+    "torchvision==0.29.2",
 ]
 
 [project.scripts]
@@ -36,7 +38,7 @@ build-backend = "uv_build"
 
 [tool.uv]
 exclude-dependencies = ["onnxruntime"]
-offline = true
+
 
 [dependency-groups]
 dev = [

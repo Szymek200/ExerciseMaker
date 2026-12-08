@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = BASE_DIR / "docling_results"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 EXPORT_VERSION = 2
 logger = logging.getLogger(__name__)
 

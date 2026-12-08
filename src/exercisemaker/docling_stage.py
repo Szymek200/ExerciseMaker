@@ -4,6 +4,7 @@ import logging
 import os
 import time
 from pathlib import Path
+from docling.datamodel.pipeline_options import EasyOcrOptions
 
 from exercisemaker.docling_all import prepare_cuda
 
@@ -23,24 +24,33 @@ def options_for_stage(stage):
         opts.artifacts_path = Path(path).expanduser()
 
     opts.enable_remote_services = False
+   # OCR dla dokumentów polskojęzycznych i anglojęzycznych
     opts.do_ocr = True
-    opts.ocr_options.force_full_page_ocr = False
-    opts.ocr_options.lang = ["iso:pl"]
+    opts.ocr_options = EasyOcrOptions(
+        lang=["pl", "en"],
+        force_full_page_ocr=False,
+    )
     opts.do_table_structure = True
     opts.table_structure_options.mode = TableFormerMode.ACCURATE
     opts.table_structure_options.do_cell_matching = True
     opts.generate_picture_images = True
-    opts.generate_page_images = True
-    opts.images_scale = 2.0
+    opts.generate_page_images = False
+    opts.images_scale = 1.5
     opts.do_code_enrichment = False
     opts.do_formula_enrichment = False
     opts.do_picture_classification = False
     opts.do_picture_description = False
     opts.do_chart_extraction = False
     # Ograniczenie rozmiaru partii w standardowym pipeline do jednej strony
-    for field in ("ocr_batch_size", "layout_batch_size", "table_batch_size"):
+    batch_sizes = {
+        "ocr_batch_size": 4,
+        "layout_batch_size": 4,
+        "table_batch_size": 2,
+    }
+
+    for field, batch_size in batch_sizes.items():
         if field in type(opts).model_fields:
-            setattr(opts, field, 1)
+            setattr(opts, field, batch_size)
     return opts
 
 
@@ -181,39 +191,85 @@ def enrich_document(pdf, doc, stage, opts):
     return doc
 
 
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["base", "formula", "classification", "description", "chart"])
+    parser.add_argument(
+        "stage",
+        choices=["base", "formula", "classification", "description", "chart"]
+    )
     parser.add_argument("pdf", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--input", type=Path)
     args = parser.parse_args()
+
     if args.stage != "base" and args.input is None:
         parser.error("Etap wzbogacania wymaga --input")
+
     prepare_cuda()
     logging.basicConfig(level=logging.INFO)
+
     import torch
     import onnxruntime as ort
+
     if hasattr(ort, "preload_dlls"):
         ort.preload_dlls(directory="")
+
     from docling_core.types.doc import DoclingDocument, ImageRefMode
+
     opts = options_for_stage(args.stage)
+
     if opts.accelerator_options.device == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA niedostępna. Ustaw EXERCISE_DOCLING_DEVICE=cpu, jeśli chcesz użyć CPU.")
+        raise RuntimeError(
+            "CUDA niedostępna. Ustaw EXERCISE_DOCLING_DEVICE=cpu, "
+            "jeśli chcesz użyć CPU."
+        )
+
     handler = StageErrors()
     logging.getLogger().addHandler(handler)
+
     if args.stage == "base":
         doc = base_document(args.pdf, opts)
     else:
         doc = DoclingDocument.load_from_json(args.input)
         doc = enrich_document(args.pdf, doc, args.stage, opts)
+
+    # Obsługa błędów wszystkich etapów
     if handler.errors:
-        raise RuntimeError(f"Błędy etapu {args.stage}: {handler.errors}")
+        fatal_errors = []
+
+        for error in handler.errors:
+            if args.stage == "chart" and (
+                "Error parsing CSV:" in error
+                or (
+                    "Failed to process [<chart2csv>]" in error
+                    and "Error tokenizing data" in error
+                )
+            ):
+                logger.warning(
+                    "Nie udało się odczytać danych wykresu: %s",
+                    error,
+                )
+            else:
+                fatal_errors.append(error)
+
+        if fatal_errors:
+            raise RuntimeError(
+                f"Błędy etapu {args.stage}: {fatal_errors}"
+            )
+
+    # Zapis checkpointu
     args.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.output.with_suffix(".tmp.json")
     doc.save_as_json(temporary, image_mode=ImageRefMode.EMBEDDED)
     temporary.replace(args.output)
-    logger.info("Zapisano %s; proces kończy się i zwalnia GPU", args.output)
+
+    logger.info(
+        "Zapisano %s; proces kończy się i zwalnia GPU",
+        args.output
+    )
+
+
 
 
 if __name__ == "__main__":
